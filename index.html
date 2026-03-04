@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <title>豪華版大老二 AI 對戰</title>
+    <style>
+        :root { --bg-color: #1a4a1a; --card-white: #ffffff; }
+        body { background-color: var(--bg-color); color: white; font-family: "Microsoft JhengHei", sans-serif; display: flex; flex-direction: column; align-items: center; margin: 0; overflow-x: hidden; }
+        #game-info { margin: 10px; font-size: 1.2rem; background: rgba(0,0,0,0.3); padding: 10px 20px; border-radius: 20px; }
+        
+        .table { width: 95%; max-width: 1000px; height: 600px; position: relative; border: 5px solid #0d350d; border-radius: 50%; margin: 20px; background: radial-gradient(#2d5a27, #1a4a1a); }
+        
+        /* 玩家位置佈局 */
+        .player-area { position: absolute; display: flex; flex-direction: column; align-items: center; }
+        #area-0 { bottom: 10px; left: 50%; transform: translateX(-50%); } /* 玩家 (下) */
+        #area-1 { right: 20px; top: 50%; transform: translateY(-50%); }   /* AI 1 (右) */
+        #area-2 { top: 10px; left: 50%; transform: translateX(-50%); }    /* AI 2 (上) */
+        #area-3 { left: 20px; top: 50%; transform: translateY(-50%); }    /* AI 3 (左) */
+
+        .card-count { font-size: 0.9rem; margin-bottom: 5px; background: #000; padding: 2px 8px; border-radius: 10px; }
+        
+        /* 卡片樣式 */
+        .hand { display: flex; justify-content: center; gap: -40px; }
+        .card {
+            width: 70px; height: 100px; background: var(--card-white); color: black;
+            border-radius: 6px; border: 1px solid #999; display: flex; flex-direction: column;
+            justify-content: space-between; padding: 5px; cursor: pointer;
+            user-select: none; transition: transform 0.2s, box-shadow 0.2s; position: relative;
+            box-shadow: 2px 2px 5px rgba(0,0,0,0.3);
+        }
+        .card.red { color: #d32f2f; }
+        .card.selected { transform: translateY(-20px); border: 2px solid #ffeb3b; }
+        .card.hidden { background: linear-gradient(45deg, #1e3a8a, #3b82f6); color: transparent; border: 1px solid #fff; }
+        
+        /* 桌面出牌區 */
+        #last-play {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            display: flex; gap: 10px; min-height: 110px; align-items: center;
+            background: rgba(255,255,255,0.1); padding: 20px; border-radius: 10px;
+        }
+
+        .controls { margin-top: 10px; display: flex; gap: 10px; }
+        button { padding: 10px 25px; font-size: 1.1rem; cursor: pointer; border-radius: 5px; border: none; font-weight: bold; }
+        .btn-play { background: #4caf50; color: white; }
+        .btn-pass { background: #f44336; color: white; }
+        button:disabled { background: #666; cursor: not-allowed; }
+        
+        #msg { color: #ffeb3b; font-weight: bold; height: 24px; margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+<div id="game-info">大老二 AI 對戰版</div>
+<div id="msg">按下「開始遊戲」啟動</div>
+
+<div class="table">
+    <div id="area-2" class="player-area"><div class="card-count" id="count-2">AI 2: 13張</div><div class="hand" id="hand-2"></div></div>
+    <div id="area-1" class="player-area"><div class="card-count" id="count-1">AI 1: 13張</div><div class="hand" id="hand-1"></div></div>
+    <div id="area-3" class="player-area"><div class="card-count" id="count-3">AI 3: 13張</div><div class="hand" id="hand-3"></div></div>
+    
+    <div id="last-play"></div>
+
+    <div id="area-0" class="player-area">
+        <div class="hand" id="hand-0"></div>
+        <div class="controls">
+            <button id="btn-start" onclick="initGame()">開始遊戲</button>
+            <button id="btn-play" class="btn-play" onclick="playerPlay()" disabled>出牌</button>
+            <button id="btn-pass" class="btn-pass" onclick="playerPass()" disabled>過牌 (Pass)</button>
+        </div>
+    </div>
+</div>
+
+<script>
+/** * 核心遊戲邏輯 
+ */
+const SUITS = ['♦️', '♣️', '♥️', '♠️']; // 權重 0-3
+const RANKS = ['3','4','5','6','7','8','9','10','J','Q','K','A','2']; // 權重 0-12
+let players = [[], [], [], []]; // 0: Player, 1-3: AI
+let currentPlayer = 0;
+let lastMove = { player: -1, cards: [], type: null, power: -1 };
+let passCount = 0;
+let gameActive = false;
+
+// 建立並洗牌
+function createDeck() {
+    let deck = [];
+    for (let r = 0; r < 13; r++) {
+        for (let s = 0; s < 4; s++) {
+            deck.push({ rankIdx: r, suitIdx: s, label: RANKS[r], suit: SUITS[s], id: r*4+s });
+        }
+    }
+    return deck.sort(() => Math.random() - 0.5);
+}
+
+// 初始化
+function initGame() {
+    const deck = createDeck();
+    players = [[], [], [], []];
+    for (let i = 0; i < 52; i++) players[i % 4].push(deck[i]);
+    
+    // 排序
+    players.forEach(h => h.sort((a, b) => a.id - b.id));
+    
+    // 尋找梅花 3 (id=1, 梅花是 index 1) 的玩家開始
+    for(let i=0; i<4; i++) {
+        if(players[i].some(c => c.rankIdx === 0 && c.suitIdx === 1)) currentPlayer = i;
+    }
+
+    lastMove = { player: -1, cards: [], type: null, power: -1 };
+    passCount = 0;
+    gameActive = true;
+    document.getElementById('btn-start').disabled = true;
+    updateUI();
+    nextTurn();
+}
+
+/** 牌型分析邏輯 **/
+function analyzeCards(cards) {
+    if (!cards || cards.length === 0) return null;
+    cards.sort((a,b) => a.id - b.id);
+    const n = cards.length;
+    const maxCard = cards[n-1];
+
+    if (n === 1) return { type: 'single', power: maxCard.id };
+    if (n === 2 && cards[0].rankIdx === cards[1].rankIdx) return { type: 'pair', power: maxCard.id };
+    
+    if (n === 5) {
+        const ranks = cards.map(c => c.rankIdx).sort((a,b) => a-b);
+        const isStraight = ranks.every((r, i) => i === 0 || r === ranks[i-1] + 1);
+        const isFlush = cards.every(c => c.suitIdx === cards[0].suitIdx);
+        
+        // 鐵支
+        if (ranks[0] === ranks[3] || ranks[1] === ranks[4]) return { type: 'bomb', power: ranks[2]*4 };
+        // 葫蘆
+        if ((ranks[0] === ranks[2] && ranks[3] === ranks[4]) || (ranks[0] === ranks[1] && ranks[2] === ranks[4])) 
+            return { type: 'fullhouse', power: ranks[2]*4 };
+        
+        if (isStraight && isFlush) return { type: 'strFlush', power: maxCard.id };
+        if (isStraight) return { type: 'straight', power: maxCard.id };
+        if (isFlush) return { type: 'flush', power: maxCard.id };
+    }
+    return null;
+}
+
+// 判定是否能壓過上家
+function canPlay(newCards, last) {
+    const next = analyzeCards(newCards);
+    if (!next) return false;
+    if (last.type === null) return true; // 新局
+    
+    const types = ['single', 'pair', 'straight', 'flush', 'fullhouse', 'bomb', 'strFlush'];
+    const nextIdx = types.indexOf(next.type);
+    const lastIdx = types.indexOf(last.type);
+    
+    if (nextIdx > lastIdx && nextIdx >= 5) return true; // 鐵支與同花順可跳打
+    if (next.type !== last.type) return false;
+    return next.power > last.power;
+}
+
+/** 遊戲流程 **/
+async function nextTurn() {
+    if (!gameActive) return;
+    
+    if (passCount >= 3) {
+        lastMove = { player: -1, cards: [], type: null, power: -1 };
+        passCount = 0;
+        logMsg("新的一輪開始！");
+    }
+
+    updateUI();
+
+    if (currentPlayer === 0) {
+        logMsg("請你出牌...");
+        document.getElementById('btn-play').disabled = false;
+        document.getElementById('btn-pass').disabled = (lastMove.type === null);
+    } else {
+        document.getElementById('btn-play').disabled = true;
+        document.getElementById('btn-pass').disabled = true;
+        logMsg(`AI ${currentPlayer} 思考中...`);
+        await new Promise(r => setTimeout(r, 1000));
+        aiMove();
+    }
+}
+
+function aiMove() {
+    let hand = players[currentPlayer];
+    let possibleMove = null;
+
+    // 極簡 AI 策略：嘗試出單張、對子或五張
+    if (lastMove.type === null) {
+        // 新回合，梅花3義務或隨便出一張最小的
+        possibleMove = [hand[0]];
+    } else {
+        // 嘗試從手牌找一張能壓過的單張或組合 (此處僅示範找單張/對子)
+        for (let i = 0; i < hand.length; i++) {
+            if (lastMove.type === 'single') {
+                if (canPlay([hand[i]], lastMove)) { possibleMove = [hand[i]]; break; }
+            } else if (lastMove.type === 'pair') {
+                if (i < hand.length-1 && canPlay([hand[i], hand[i+1]], lastMove)) {
+                    possibleMove = [hand[i], hand[i+1]]; break;
+                }
+            }
+        }
+    }
+
+    if (possibleMove) executeMove(possibleMove);
+    else executePass();
+}
+
+function executeMove(selectedCards) {
+    const move = analyzeCards(selectedCards);
+    lastMove = { player: currentPlayer, cards: [...selectedCards], type: move.type, power: move.power };
+    
+    // 從手牌移除
+    const ids = selectedCards.map(c => c.id);
+    players[currentPlayer] = players[currentPlayer].filter(c => !ids.includes(c.id));
+    
+    passCount = 0;
+    checkWin();
+    if(gameActive) {
+        currentPlayer = (currentPlayer + 1) % 4;
+        nextTurn();
+    }
+}
+
+function executePass() {
+    logMsg(`AI ${currentPlayer} 跳過`);
+    passCount++;
+    currentPlayer = (currentPlayer + 1) % 4;
+    nextTurn();
+}
+
+/** 玩家操作 **/
+function playerPlay() {
+    const selectedEls = document.querySelectorAll('#hand-0 .card.selected');
+    const selectedIds = Array.from(selectedEls).map(el => parseInt(el.dataset.id));
+    const cards = players[0].filter(c => selectedIds.includes(c.id));
+    
+    if (canPlay(cards, lastMove)) {
+        executeMove(cards);
+    } else {
+        alert("不符合規則或牌不夠大！");
+    }
+}
+
+function playerPass() {
+    if (lastMove.type === null) return;
+    passCount++;
+    currentPlayer = (currentPlayer + 1) % 4;
+    nextTurn();
+}
+
+/** UI 更新 **/
+function updateUI() {
+    // 玩家手牌
+    const pHand = document.getElementById('hand-0');
+    pHand.innerHTML = '';
+    players[0].forEach(c => {
+        const div = document.createElement('div');
+        div.className = `card ${c.suitIdx % 2 === 0 ? 'red' : ''}`;
+        div.dataset.id = c.id;
+        div.innerHTML = `<span>${c.label}</span><span style="font-size:1.5rem">${c.suit}</span>`;
+        div.onclick = () => div.classList.toggle('selected');
+        pHand.appendChild(div);
+    });
+
+    // AI 手牌數量
+    for(let i=1; i<=3; i++) {
+        document.getElementById(`count-${i}`).innerText = `AI ${i}: ${players[i].length}張`;
+        const aHand = document.getElementById(`hand-${i}`);
+        aHand.innerHTML = '';
+        // AI 手牌背面向外
+        players[i].forEach(() => {
+            const div = document.createElement('div');
+            div.className = 'card hidden';
+            aHand.appendChild(div);
+        });
+    }
+
+    // 桌面
+    const table = document.getElementById('last-play');
+    table.innerHTML = '';
+    if (lastMove.cards.length > 0) {
+        lastMove.cards.forEach(c => {
+            const div = document.createElement('div');
+            div.className = `card ${c.suitIdx % 2 === 0 ? 'red' : ''}`;
+            div.innerHTML = `<span>${c.label}</span><span>${c.suit}</span>`;
+            table.appendChild(div);
+        });
+    }
+}
+
+function checkWin() {
+    if (players[currentPlayer].length === 0) {
+        alert((currentPlayer === 0 ? "你贏了！" : `AI ${currentPlayer} 贏了！`));
+        gameActive = false;
+        document.getElementById('btn-start').disabled = false;
+    }
+}
+
+function logMsg(m) { document.getElementById('msg').innerText = m; }
+
+</script>
+</body>
+</html>
